@@ -13,7 +13,7 @@ import customtkinter as ctk
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from scholarly import scholarly, ProxyGenerator
-from scimago_db_matcher import SCImagoDBMatcher
+from scimago_db_matcher import SCImagoDBMatcher, BioxBioDBMatcher
 
 # Set appearance mode and color theme
 ctk.set_appearance_mode("Dark")
@@ -75,6 +75,27 @@ class SQLiteSJRRankMatcher:
         return ranks
 
 
+class SQLiteBioxBioRankMatcher:
+    """Matches journal venues and retrieves Impact Factor (IF) from the local SQLite database."""
+    def __init__(self, db_path):
+        self.db_path = db_path
+        self.db_matcher = BioxBioDBMatcher(db_path)
+        self.loaded = self.db_matcher.loaded
+
+    def match_venue(self, venue_raw, target_year=None):
+        if not self.loaded or not venue_raw:
+            return {}
+            
+        ranks = {}
+        if self.db_matcher.loaded:
+            biox_info = self.db_matcher.match_venue_ranking(venue_raw, target_year=target_year)
+            if biox_info and biox_info.get('impact_factor') is not None:
+                ranks['IF'] = biox_info['impact_factor']
+                ranks['IF_MatchedTitle'] = biox_info.get('title', venue_raw)
+                ranks['IF_RankingYear'] = biox_info.get('ranking_year')
+        return ranks
+
+
 class ScholarScraperApp(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -100,6 +121,9 @@ class ScholarScraperApp(ctk.CTk):
         base_dir = os.path.dirname(os.path.abspath(__file__))
         db_path = os.path.join(base_dir, "scimagojr_all.db")
         self.sqlite_matcher = SQLiteSJRRankMatcher(db_path)
+        
+        biox_db_path = os.path.join(base_dir, "bioxbio_all.db")
+        self.biox_matcher = SQLiteBioxBioRankMatcher(biox_db_path)
         
         # Load ICORE rules from JSON file
         self.icore_rules = {}
@@ -181,18 +205,18 @@ class ScholarScraperApp(ctk.CTk):
         self.mode_switch.pack(anchor="w", pady=3)
         self.mode_switch.deselect()
         
-        # Switch for rankings matching
-        self.matching_switch = ctk.CTkSwitch(
-            self.scrape_section_frame, 
-            text="Bật đối chiếu xếp hạng (SJR)", 
-            variable=self.enable_matching_var,
-            onvalue=True,
-            offvalue=False,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            progress_color="#e67e22",
-            command=self.on_match_switch_toggled
-        )
-        self.matching_switch.pack(anchor="w", pady=4)
+        # Switch for rankings matching (always enabled by default, toggle removed)
+        # self.matching_switch = ctk.CTkSwitch(
+        #     self.scrape_section_frame, 
+        #     text="Bật đối chiếu xếp hạng (SJR)", 
+        #     variable=self.enable_matching_var,
+        #     onvalue=True,
+        #     offvalue=False,
+        #     font=ctk.CTkFont(size=11, weight="bold"),
+        #     progress_color="#e67e22",
+        #     command=self.on_match_switch_toggled
+        # )
+        # self.matching_switch.pack(anchor="w", pady=4)
         
         # Run Action Buttons
         self.run_btn = ctk.CTkButton(
@@ -379,7 +403,7 @@ class ScholarScraperApp(ctk.CTk):
                   background=[('active', '#2d3031')])
         
         # Create Treeview
-        columns = ("Title", "Authors", "Extracted Venue", "Year", "Citations", "Matched Rank", "Reason")
+        columns = ("Title", "Authors", "Extracted Venue", "Year", "Citations", "Matched Rank", "IF", "Reason")
         self.tree = ttk.Treeview(self.table_container, columns=columns, show="headings", selectmode="browse")
         
         # Headers & Columns definition
@@ -389,15 +413,17 @@ class ScholarScraperApp(ctk.CTk):
         self.tree.heading("Year", text="Năm", anchor="center")
         self.tree.heading("Citations", text="Trích dẫn", anchor="center")
         self.tree.heading("Matched Rank", text="Phân hạng (Badge)", anchor="center")
+        self.tree.heading("IF", text="Impact Factor (IF)", anchor="center")
         self.tree.heading("Reason", text="Cơ sở đối chiếu", anchor="w")
         
-        self.tree.column("Title", width=340, minwidth=200, anchor="w")
-        self.tree.column("Authors", width=160, minwidth=100, anchor="w")
-        self.tree.column("Extracted Venue", width=180, minwidth=100, anchor="w")
-        self.tree.column("Year", width=65, minwidth=50, anchor="center")
-        self.tree.column("Citations", width=75, minwidth=50, anchor="center")
-        self.tree.column("Matched Rank", width=220, minwidth=120, anchor="w")
-        self.tree.column("Reason", width=160, minwidth=100, anchor="w")
+        self.tree.column("Title", width=300, minwidth=200, anchor="w")
+        self.tree.column("Authors", width=140, minwidth=100, anchor="w")
+        self.tree.column("Extracted Venue", width=160, minwidth=100, anchor="w")
+        self.tree.column("Year", width=60, minwidth=50, anchor="center")
+        self.tree.column("Citations", width=60, minwidth=50, anchor="center")
+        self.tree.column("Matched Rank", width=150, minwidth=100, anchor="center")
+        self.tree.column("IF", width=90, minwidth=70, anchor="center")
+        self.tree.column("Reason", width=150, minwidth=100, anchor="w")
         
         # Scrollbars
         self.tree_vsb = ttk.Scrollbar(self.table_container, orient="vertical", command=self.tree.yview)
@@ -482,6 +508,12 @@ class ScholarScraperApp(ctk.CTk):
         self.det_rank_lbl.pack(anchor="w", pady=(5, 0))
         self.det_rank_val = ctk.CTkLabel(self.detail_panel, text="N/A", font=ctk.CTkFont(size=13, weight="bold"), text_color="#e67e22")
         self.det_rank_val.pack(anchor="w", pady=(0, 10))
+        
+        # 7. Impact Factor (IF)
+        self.det_if_lbl = ctk.CTkLabel(self.detail_panel, text="📈 Impact Factor (IF):", font=ctk.CTkFont(size=11, weight="bold"), text_color="#1abc9c")
+        self.det_if_lbl.pack(anchor="w", pady=(5, 0))
+        self.det_if_val = ctk.CTkLabel(self.detail_panel, text="N/A", font=ctk.CTkFont(size=13, weight="bold"), text_color="#e67e22")
+        self.det_if_val.pack(anchor="w", pady=(0, 10))
         
         # Event binding for row selection
         self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
@@ -682,50 +714,58 @@ class ScholarScraperApp(ctk.CTk):
             self.status_lbl.configure(text=f"Trạng thái: {status_text}")
 
     def load_databases(self):
-        """Loads SQLite database."""
+        """Loads SQLite databases."""
         self.log("Đang nạp cơ sở dữ liệu đối chiếu...")
         
         base_dir = os.path.dirname(os.path.abspath(__file__))
         
-        # Load SQLite matcher (crawled database)
+        # Load SQLite matcher (SJR)
         db_path = os.path.join(base_dir, "scimagojr_all.db")
         self.sqlite_matcher = SQLiteSJRRankMatcher(db_path)
         success_sql = self.sqlite_matcher.loaded
+
+        # Load SQLite matcher (BioxBio IF)
+        biox_db_path = os.path.join(base_dir, "bioxbio_all.db")
+        self.biox_matcher = SQLiteBioxBioRankMatcher(biox_db_path)
+        success_biox = self.biox_matcher.loaded
         
-        # Update SQLite DB labels
+        # Load counts
+        journals_count = 0
+        rankings_count = 0
         if success_sql:
-            journals_count = 0
-            rankings_count = 0
-            if self.sqlite_matcher.db_matcher.loaded:
-                try:
-                    conn = self.sqlite_matcher.db_matcher.get_conn()
-                    cursor = conn.cursor()
-                    journals_count = cursor.execute("SELECT count(*) FROM journals").fetchone()[0]
-                    rankings_count = cursor.execute("SELECT count(*) FROM rankings").fetchone()[0]
-                    conn.close()
-                except Exception as e:
-                    print(f"Error querying SQLite stats: {e}")
-            
-            self.db_status_names_lbl.configure(
-                text=f"✓ SQLite SJR: {journals_count:,} Tạp chí",
-                text_color="#2ecc71"
-            )
-            self.db_status_acro_lbl.configure(
-                text=f"✓ SQLite SJR: {rankings_count:,} Xếp hạng",
-                text_color="#2ecc71"
-            )
-            self.status_lbl.configure(text="Trạng thái: Đã nạp đầy đủ CSDL SQLite", text_color="#2ecc71")
+            try:
+                conn = self.sqlite_matcher.db_matcher.get_conn()
+                cursor = conn.cursor()
+                journals_count = cursor.execute("SELECT count(*) FROM journals").fetchone()[0]
+                rankings_count = cursor.execute("SELECT count(*) FROM rankings").fetchone()[0]
+                conn.close()
+            except Exception as e:
+                print(f"Error querying SJR stats: {e}")
+
+        biox_journals = 0
+        biox_rankings = 0
+        if success_biox:
+            try:
+                conn = self.biox_matcher.db_matcher.get_conn()
+                cursor = conn.cursor()
+                biox_journals = cursor.execute("SELECT count(*) FROM journals").fetchone()[0]
+                biox_rankings = cursor.execute("SELECT count(*) FROM rankings").fetchone()[0]
+                conn.close()
+            except Exception as e:
+                print(f"Error querying BioxBio stats: {e}")
+
+        # Update labels
+        sjr_txt = f"✓ SQLite SJR: {journals_count:,} Tạp chí / {rankings_count:,} Ranks" if success_sql else "✗ Lỗi nạp SQLite SJR"
+        biox_txt = f"✓ BioxBio IF: {biox_journals:,} Tạp chí / {biox_rankings:,} Ranks" if success_biox else "✗ Lỗi nạp BioxBio IF"
+        
+        self.db_status_names_lbl.configure(text=sjr_txt, text_color="#2ecc71" if success_sql else "#e74c3c")
+        self.db_status_acro_lbl.configure(text=biox_txt, text_color="#2ecc71" if success_biox else "#e74c3c")
+        
+        if success_sql or success_biox:
+            self.status_lbl.configure(text="Trạng thái: Đã nạp CSDL đối chiếu", text_color="#2ecc71")
         else:
-            self.db_status_names_lbl.configure(
-                text="✗ Lỗi nạp SQLite SJR",
-                text_color="#e74c3c"
-            )
-            self.db_status_acro_lbl.configure(
-                text="✗ Lỗi nạp SQLite SJR",
-                text_color="#e74c3c"
-            )
-            self.status_lbl.configure(text="Trạng thái: Lỗi nạp CSDL SQLite", text_color="#e74c3c")
-            messagebox.showwarning("Cơ sở dữ liệu", "Không thể nạp cơ sở dữ liệu SQLite 'scimagojr_all.db'. Vui lòng chạy Crawler trước.")
+            self.status_lbl.configure(text="Trạng thái: Lỗi nạp CSDL đối chiếu", text_color="#e74c3c")
+            messagebox.showwarning("Cơ sở dữ liệu", "Không thể nạp cơ sở dữ liệu đối chiếu. Vui lòng chạy Crawler để tạo DB.")
 
     def show_selection_dialog(self, candidates):
         dialog = ctk.CTkToplevel(self)
@@ -1019,6 +1059,7 @@ class ScholarScraperApp(ctk.CTk):
         self.det_citations_val.configure(text="0")
         self.det_citations_chart_btn.pack_forget()
         self.det_rank_val.configure(text="N/A")
+        self.det_if_val.configure(text="N/A")
         
         matching_enabled = self.enable_matching_var.get()
         
@@ -1043,19 +1084,39 @@ class ScholarScraperApp(ctk.CTk):
                     
                 display_rank = " | ".join(rank_parts) if rank_parts else "Unranked"
                 
+                # IF
+                if proposed_system == "IF":
+                    display_if = f"{proposed_val} (Đề xuất)"
+                elif 'IF' in ranks:
+                    if_val = ranks['IF']
+                    if if_val == 0.0 or if_val is None or if_val == "" or str(if_val).strip() in ("-", "0", "0.0"):
+                        display_if = "-"
+                    else:
+                        display_if = f"{if_val:.3f}" if isinstance(if_val, (int, float)) else str(if_val)
+                else:
+                    display_if = "Unranked"
+                
+                # Reason
+                reason_parts = []
                 matched_by = ranks.get('MatchedBy', '')
                 matched_title = ranks.get('MatchedTitle', '')
+                if matched_title:
+                    reason_parts.append(f"SJR: {matched_by} ({matched_title})")
+                    
+                if 'IF' in ranks:
+                    if_matched_title = ranks.get('IF_MatchedTitle', '')
+                    if if_matched_title:
+                        reason_parts.append(f"IF: BioxBio ({if_matched_title})")
                 
                 if proposed:
                     display_reason = f"Đề xuất thủ công ({proposed})"
-                    if matched_title:
-                        display_reason += f" | Tự động khớp: {matched_by} ({matched_title})"
-                    elif matched_by:
-                        display_reason += f" | Tự động khớp: {matched_by}"
+                    if reason_parts:
+                        display_reason += " | " + " & ".join(reason_parts)
                 else:
-                    display_reason = f"{matched_by} ({matched_title})" if matched_title else matched_by
+                    display_reason = " & ".join(reason_parts) if reason_parts else "Không khớp CSDL"
             else:
                 display_rank = "N/A"
+                display_if = "N/A"
                 display_reason = "Đối chiếu đang tắt" if not matching_enabled else "Không khớp rank"
                 
             self.tree.insert(
@@ -1069,6 +1130,7 @@ class ScholarScraperApp(ctk.CTk):
                     item['year'],
                     item['citations'],
                     display_rank,
+                    display_if,
                     display_reason
                 )
             )
@@ -1143,7 +1205,7 @@ class ScholarScraperApp(ctk.CTk):
                     if proposed:
                         has_rank = False
                     else:
-                        active_ranks = {k: v for k, v in ranks.items() if k not in ['MatchedBy', 'MatchedTitle', 'Proposed_Rank']}
+                        active_ranks = {k: v for k, v in ranks.items() if k not in ['MatchedBy', 'MatchedTitle', 'Proposed_Rank', 'IF_MatchedTitle', 'IF_RankingYear']}
                         if not active_ranks:
                             has_rank = True
                             
@@ -1383,7 +1445,8 @@ class ScholarScraperApp(ctk.CTk):
                 "Năm": values[3],
                 "Số trích dẫn": values[4],
                 "Hạng (Badge)": values[5],
-                "Chi tiết đối chiếu": values[6]
+                "Impact Factor (IF)": values[6],
+                "Chi tiết đối chiếu": values[7]
             })
             
         df = pd.DataFrame(export_list)
@@ -1433,6 +1496,7 @@ class ScholarScraperApp(ctk.CTk):
             self.det_citations_val.configure(text="0")
             self.det_citations_chart_btn.pack_forget()
             self.det_rank_val.configure(text="N/A")
+            self.det_if_val.configure(text="N/A")
             return
             
         idx = int(selected_items[0])
@@ -1486,16 +1550,26 @@ class ScholarScraperApp(ctk.CTk):
         
         if matching_enabled and ranks:
             rank_parts = []
-            
             # SJR
             if 'SJR_Q' in ranks:
                 rank_parts.append(f"SJR: {ranks['SJR_Q']}")
-                
             display_rank = " | ".join(rank_parts) if rank_parts else "Unranked"
+            
+            # IF
+            if 'IF' in ranks:
+                if_val = ranks['IF']
+                if if_val == 0.0 or if_val is None or if_val == "" or str(if_val).strip() in ("-", "0", "0.0"):
+                    display_if = "-"
+                else:
+                    display_if = f"{if_val:.3f}" if isinstance(if_val, (int, float)) else str(if_val)
+            else:
+                display_if = "Unranked"
         else:
             display_rank = "N/A" if not matching_enabled else "Không khớp rank"
+            display_if = "N/A" if not matching_enabled else "Không khớp rank"
             
         self.det_rank_val.configure(text=display_rank)
+        self.det_if_val.configure(text=display_if)
 
     def show_all_authors(self):
         if not hasattr(self, 'current_selected_idx') or self.current_selected_idx < 0:
@@ -1733,23 +1807,28 @@ class ScholarScraperApp(ctk.CTk):
         # Refresh SQLite counts if SQLite mode is selected
         if "SQLite" in value:
             try:
-                # Re-check if file loaded
                 self.sqlite_matcher.db_matcher.loaded = os.path.exists(self.sqlite_matcher.db_path)
+                self.biox_matcher.db_matcher.loaded = os.path.exists(self.biox_matcher.db_path)
+                
+                journals_count, rankings_count = 0, 0
                 if self.sqlite_matcher.db_matcher.loaded:
                     conn = self.sqlite_matcher.db_matcher.get_conn()
-                    cursor = conn.cursor()
-                    journals_count = cursor.execute("SELECT count(*) FROM journals").fetchone()[0]
-                    rankings_count = cursor.execute("SELECT count(*) FROM rankings").fetchone()[0]
+                    journals_count = conn.execute("SELECT count(*) FROM journals").fetchone()[0]
+                    rankings_count = conn.execute("SELECT count(*) FROM rankings").fetchone()[0]
                     conn.close()
                     
-                    self.db_status_names_lbl.configure(
-                        text=f"✓ SQLite SJR: {journals_count:,} Tạp chí",
-                        text_color="#2ecc71"
-                    )
-                    self.db_status_acro_lbl.configure(
-                        text=f"✓ SQLite SJR: {rankings_count:,} Xếp hạng",
-                        text_color="#2ecc71"
-                    )
+                biox_journals, biox_rankings = 0, 0
+                if self.biox_matcher.db_matcher.loaded:
+                    conn = self.biox_matcher.db_matcher.get_conn()
+                    biox_journals = conn.execute("SELECT count(*) FROM journals").fetchone()[0]
+                    biox_rankings = conn.execute("SELECT count(*) FROM rankings").fetchone()[0]
+                    conn.close()
+                    
+                sjr_txt = f"✓ SQLite SJR: {journals_count:,} Tạp chí / {rankings_count:,} Ranks" if self.sqlite_matcher.db_matcher.loaded else "✗ Lỗi nạp SQLite SJR"
+                biox_txt = f"✓ BioxBio IF: {biox_journals:,} Tạp chí / {biox_rankings:,} Ranks" if self.biox_matcher.db_matcher.loaded else "✗ Lỗi nạp BioxBio IF"
+                
+                self.db_status_names_lbl.configure(text=sjr_txt, text_color="#2ecc71" if self.sqlite_matcher.db_matcher.loaded else "#e74c3c")
+                self.db_status_acro_lbl.configure(text=biox_txt, text_color="#2ecc71" if self.biox_matcher.db_matcher.loaded else "#e74c3c")
             except Exception as e:
                 print(f"Error updating SQLite stats: {e}")
                 
@@ -1760,7 +1839,16 @@ class ScholarScraperApp(ctk.CTk):
             self.apply_filters()
 
     def match_venue_by_mode(self, venue_raw, target_year=None):
-        return self.sqlite_matcher.match_venue(venue_raw, target_year=target_year)
+        ranks = {}
+        # Match SJR
+        if hasattr(self, 'sqlite_matcher') and self.sqlite_matcher.loaded:
+            sjr_ranks = self.sqlite_matcher.match_venue(venue_raw, target_year=target_year)
+            ranks.update(sjr_ranks)
+        # Match BioxBio IF
+        if hasattr(self, 'biox_matcher') and self.biox_matcher.loaded:
+            biox_ranks = self.biox_matcher.match_venue(venue_raw, target_year=target_year)
+            ranks.update(biox_ranks)
+        return ranks
 
 if __name__ == "__main__":
     app = ScholarScraperApp()
