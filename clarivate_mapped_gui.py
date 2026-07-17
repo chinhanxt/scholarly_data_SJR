@@ -22,9 +22,18 @@ class ClarivateMappedApp(ctk.CTk):
         
         # Configure paths
         self.script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.db_file_path = os.path.join(self.script_dir, "clarivate_all.db")
+        self.db_file_path = os.path.join(self.script_dir, "clarivate_mapped.db")
+        self.clarivate_raw_db_path = os.path.join(self.script_dir, "clarivate_all.db")
         self.scimago_db_path = os.path.join(self.script_dir, "scimagojr_all.db")
         self.bioxbio_db_path = os.path.join(self.script_dir, "bioxbio_all.db")
+
+        # Automatically copy/initialize database if clarivate_mapped.db doesn't exist
+        if not os.path.exists(self.db_file_path) and os.path.exists(self.clarivate_raw_db_path):
+            try:
+                import shutil
+                shutil.copy2(self.clarivate_raw_db_path, self.db_file_path)
+            except Exception as e:
+                print(f"Error copying raw DB to mapped DB on startup: {e}")
 
         # Threading/Sync queue
         self.msg_queue = queue.Queue()
@@ -70,7 +79,7 @@ class ClarivateMappedApp(ctk.CTk):
 
         self.sync_title = ctk.CTkLabel(
             self.sync_frame, 
-            text="ĐỒNG BỘ ĐIỂM SỐ", 
+            text="CẬP NHẬT CƠ SỞ DỮ LIỆU", 
             font=ctk.CTkFont(size=11, weight="bold"), 
             text_color="#1f538d"
         )
@@ -78,7 +87,7 @@ class ClarivateMappedApp(ctk.CTk):
 
         self.sync_desc = ctk.CTkLabel(
             self.sync_frame, 
-            text="Áp các điểm IF (BioxBio) và SJR (SCImago) sang danh mục tạp chí của Clarivate.", 
+            text="Tạo/cập nhật DB riêng biệt tích hợp điểm IF (BioxBio) và SJR (SCImago) từ dữ liệu mới nhất.", 
             font=ctk.CTkFont(size=10),
             wraplength=220,
             justify="left",
@@ -88,7 +97,7 @@ class ClarivateMappedApp(ctk.CTk):
 
         self.sync_btn = ctk.CTkButton(
             self.sync_frame, 
-            text="🔄 Đồng bộ điểm IF & SJR", 
+            text="🔄 Cập nhật DB", 
             height=32,
             fg_color="#27ae60", 
             hover_color="#219a52",
@@ -288,8 +297,8 @@ class ClarivateMappedApp(ctk.CTk):
         if self.is_syncing:
             return
 
-        if not os.path.exists(self.db_file_path):
-            messagebox.showerror("Lỗi cơ sở dữ liệu", "Không tìm thấy dữ liệu Clarivate (clarivate_all.db)!\nVui lòng cào dữ liệu Clarivate trước.")
+        if not os.path.exists(self.clarivate_raw_db_path):
+            messagebox.showerror("Lỗi cơ sở dữ liệu", "Không tìm thấy dữ liệu Clarivate gốc (clarivate_all.db)!\nVui lòng cào dữ liệu Clarivate trước.")
             return
 
         if not os.path.exists(self.scimago_db_path) or not os.path.exists(self.bioxbio_db_path):
@@ -302,11 +311,19 @@ class ClarivateMappedApp(ctk.CTk):
             )
             return
 
+        # Copy clarivate_all.db to clarivate_mapped.db before starting update
+        try:
+            import shutil
+            shutil.copy2(self.clarivate_raw_db_path, self.db_file_path)
+        except Exception as e:
+            messagebox.showerror("Lỗi khởi tạo", f"Không thể sao chép dữ liệu sang DB riêng: {e}")
+            return
+
         self.is_syncing = True
         self.sync_btn.configure(state="disabled")
         self.sync_progress_bar.pack(fill="x", padx=10, pady=5)
         self.sync_status_lbl.pack(anchor="w", padx=10, pady=(2, 8))
-        self.sync_status_lbl.configure(text="Bắt đầu đồng bộ...", text_color="#f1c40f")
+        self.sync_status_lbl.configure(text="Đang cập nhật DB...", text_color="#f1c40f")
 
         self.sync_thread = threading.Thread(
             target=self.run_sync_worker,
@@ -318,7 +335,7 @@ class ClarivateMappedApp(ctk.CTk):
         try:
             # 1. Update columns
             self.msg_queue.put(("status", "Đang tạo cột chỉ mục..."))
-            conn = sqlite3.connect(self.db_file_path)
+            conn = sqlite3.connect(self.db_file_path, timeout=30.0)
             cursor = conn.cursor()
             cursor.execute("PRAGMA table_info('journals')")
             cols = {row[1] for row in cursor.fetchall()}
@@ -393,7 +410,7 @@ class ClarivateMappedApp(ctk.CTk):
 
             # 4. Fetch Clarivate Journals
             self.msg_queue.put(("status", "Đang khớp đối chiếu..."))
-            conn_cl = sqlite3.connect(self.db_file_path)
+            conn_cl = sqlite3.connect(self.db_file_path, timeout=30.0)
             c_cl = conn_cl.cursor()
             c_cl.execute("SELECT publication_id, title_normalized, issn, eissn FROM journals")
             cl_journals = c_cl.fetchall()
@@ -479,7 +496,7 @@ class ClarivateMappedApp(ctk.CTk):
             conn_cl.commit()
             conn_cl.close()
 
-            self.msg_queue.put(("success", "Đồng bộ thành công!"))
+            self.msg_queue.put(("success", "Cập nhật thành công!"))
             
         except Exception as e:
             self.msg_queue.put(("error", str(e)))
@@ -508,7 +525,7 @@ class ClarivateMappedApp(ctk.CTk):
                     
                     self.update_db_stats()
                     self.search_db()
-                    messagebox.showinfo("Hoàn thành", "Quá trình đồng bộ điểm số IF và SJR đã hoàn tất thành công!")
+                    messagebox.showinfo("Hoàn thành", "Quá trình cập nhật cơ sở dữ liệu tích hợp đã hoàn tất thành công!")
         except queue.Empty:
             pass
 
@@ -521,7 +538,7 @@ class ClarivateMappedApp(ctk.CTk):
             return
             
         try:
-            conn = sqlite3.connect(self.db_file_path)
+            conn = sqlite3.connect(self.db_file_path, timeout=30.0)
             cursor = conn.cursor()
             
             # Check if columns exist, if not display 0s
@@ -576,7 +593,7 @@ class ClarivateMappedApp(ctk.CTk):
         sort_val = self.sort_filter.get()
         
         try:
-            conn = sqlite3.connect(self.db_file_path)
+            conn = sqlite3.connect(self.db_file_path, timeout=30.0)
             cursor = conn.cursor()
             
             # Check if scores columns exist
@@ -685,7 +702,7 @@ class ClarivateMappedApp(ctk.CTk):
         pub_id = item_values[0]
         
         try:
-            conn = sqlite3.connect(self.db_file_path)
+            conn = sqlite3.connect(self.db_file_path, timeout=30.0)
             cursor = conn.cursor()
             
             # Check if columns exist

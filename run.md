@@ -12,3 +12,6 @@
 
   5. Giao diện tích hợp điểm số IF (BioxBio) & SJR (SCImago) sang Clarivate:
     .venv/bin/python clarivate_mapped_gui.py
+    
+  6. Để khởi chạy Tool 6 quản lý hồ sơ, bạn chạy lệnh sau trên terminal:
+    .venv/bin/python profile_manager_gui.py
